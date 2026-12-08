@@ -10,6 +10,7 @@ const { makeGameKey } = require('./launcher-state');
 const { publishDiscordActivity } = require('./discord-rpc');
 
 const DISCORD_DETECTABLE_URL = 'https://discord.com/api/applications/detectable';
+const DEFAULT_DISCORD_RPC_CLIENT_ID = '1367261590096974017';
 
 // In-memory cache to avoid re-reading/parsing large gamelist.json on every search.
 let databaseCache = {
@@ -636,8 +637,8 @@ async function startGameProcess(game, gameKey) {
     }
     proc.on('error', error => console.error(error.message));
 
-    const clientId = (process.env.DISCORD_RPC_CLIENT_ID || '').trim();
-    let presence = 'Discord Rich Presence requires DISCORD_RPC_CLIENT_ID.';
+    const clientId = process.env.DISCORD_RPC_CLIENT_ID?.trim() || DEFAULT_DISCORD_RPC_CLIENT_ID;
+    let presence;
     if (/^\d{17,20}$/.test(clientId)) {
       try {
         await publishDiscordActivity({ clientId, pid: proc.pid, name: displayName, signal: activityLifetime.signal });
@@ -647,7 +648,7 @@ async function startGameProcess(game, gameKey) {
           ? 'The process exited before Rich Presence could be set.'
           : error.message;
       }
-    } else if (clientId) {
+    } else {
       presence = 'DISCORD_RPC_CLIENT_ID must be a Discord application ID.';
     }
 
