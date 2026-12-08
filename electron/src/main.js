@@ -86,10 +86,17 @@ function toDatabaseGames(detectableApps) {
   const result = [];
   for (const appEntry of detectableApps || []) {
     if (!appEntry?.name) continue;
+    const id = String(appEntry.id || '');
+    const artworkHash = [appEntry.icon_hash, appEntry.cover_image_hash].find(hash =>
+      typeof hash === 'string' && /^(?:a_)?[a-f\d]{32}$/i.test(hash)
+    );
     result.push({
-      id: String(appEntry.id || ''),
+      id,
       name: String(appEntry.name),
       executables: getWindowsExecutables(appEntry),
+      artworkUrl: artworkHash && /^\d{17,20}$/.test(id)
+        ? `https://cdn.discordapp.com/app-icons/${id}/${artworkHash}.png?size=256`
+        : undefined,
       _nameLower: String(appEntry.name).toLowerCase()
     });
   }
@@ -646,7 +653,13 @@ async function startGameProcess(game, gameKey) {
       const clientId = process.env.DISCORD_RPC_CLIENT_ID?.trim() || DEFAULT_DISCORD_RPC_CLIENT_ID;
       if (/^\d{17,20}$/.test(clientId)) {
         try {
-          await publishDiscordActivity({ clientId, pid: proc.pid, name: displayName, signal: activityLifetime.signal });
+          await publishDiscordActivity({
+            clientId,
+            pid: proc.pid,
+            name: displayName,
+            artworkUrl: catalogGame.artworkUrl,
+            signal: activityLifetime.signal
+          });
           presence = 'Discord accepted the Rich Presence update.';
         } catch (error) {
           presence = activityLifetime.signal.aborted

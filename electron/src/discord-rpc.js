@@ -35,7 +35,7 @@ async function connectToDiscord(signal) {
   throw new Error('Discord desktop IPC is unavailable.');
 }
 
-async function publishDiscordActivity({ clientId, pid, name, signal }) {
+async function publishDiscordActivity({ clientId, pid, name, artworkUrl, signal }) {
   const socket = await connectToDiscord(signal);
   return new Promise((resolve, reject) => {
     const nonce = randomUUID();
@@ -85,6 +85,7 @@ async function publishDiscordActivity({ clientId, pid, name, signal }) {
                 pid,
                 activity: {
                   name: [...name].slice(0, 128).join(''),
+                  assets: artworkUrl ? { large_image: artworkUrl } : undefined,
                   timestamps: { start: Math.floor(Date.now() / 1000) }
                 }
               },
