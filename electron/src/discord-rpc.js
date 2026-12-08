@@ -84,7 +84,7 @@ async function publishDiscordActivity({ clientId, pid, name, signal }) {
               args: {
                 pid,
                 activity: {
-                  details: `Simulating ${[...name].slice(0, 100).join('')}`,
+                  name: [...name].slice(0, 128).join(''),
                   timestamps: { start: Math.floor(Date.now() / 1000) }
                 }
               },

@@ -114,6 +114,12 @@ async function loadDatabaseCache(gameListPath) {
   }
 }
 
+async function ensureDatabaseCache(gameListPath) {
+  if (!databaseCache.loaded || databaseCache.gameListPath !== gameListPath) {
+    await loadDatabaseCache(gameListPath);
+  }
+}
+
 function pageDatabaseGames({ filter, offset, limit }) {
   const term = String(filter || '').trim().toLowerCase();
   const start = Number.isFinite(offset) ? Math.max(0, offset) : 0;
@@ -432,11 +438,7 @@ ipcMain.handle('launcher/syncGameList', async () => {
 
 ipcMain.handle('launcher/getDatabaseGames', async (_evt, { filter, offset, limit } = {}) => {
   const paths = getUserDataPaths();
-
-  if (!databaseCache.loaded || databaseCache.gameListPath !== paths.gameListPath) {
-    await loadDatabaseCache(paths.gameListPath);
-  }
-
+  await ensureDatabaseCache(paths.gameListPath);
   return pageDatabaseGames({ filter, offset, limit });
 });
 
@@ -613,6 +615,7 @@ async function startGameProcess(game, gameKey) {
   try {
     exePath = getGameExecutablePath(game, paths);
     await ensureFakeExeForGame(game, paths);
+    await ensureDatabaseCache(paths.gameListPath);
     const displayName = String(game.name || path.basename(exePath));
     const proc = spawn(exePath, [displayName], {
       cwd: path.dirname(exePath),
@@ -637,19 +640,22 @@ async function startGameProcess(game, gameKey) {
     }
     proc.on('error', error => console.error(error.message));
 
-    const clientId = process.env.DISCORD_RPC_CLIENT_ID?.trim() || DEFAULT_DISCORD_RPC_CLIENT_ID;
+    const catalogGame = databaseCache.games.find(item => item.id === String(game.appId || ''));
     let presence;
-    if (/^\d{17,20}$/.test(clientId)) {
-      try {
-        await publishDiscordActivity({ clientId, pid: proc.pid, name: displayName, signal: activityLifetime.signal });
-        presence = 'Discord accepted the Rich Presence update.';
-      } catch (error) {
-        presence = activityLifetime.signal.aborted
-          ? 'The process exited before Rich Presence could be set.'
-          : error.message;
+    if (catalogGame?.executables.length === 0) {
+      const clientId = process.env.DISCORD_RPC_CLIENT_ID?.trim() || DEFAULT_DISCORD_RPC_CLIENT_ID;
+      if (/^\d{17,20}$/.test(clientId)) {
+        try {
+          await publishDiscordActivity({ clientId, pid: proc.pid, name: displayName, signal: activityLifetime.signal });
+          presence = 'Discord accepted the Rich Presence update.';
+        } catch (error) {
+          presence = activityLifetime.signal.aborted
+            ? 'The process exited before Rich Presence could be set.'
+            : error.message;
+        }
+      } else {
+        presence = 'DISCORD_RPC_CLIENT_ID must be a Discord application ID.';
       }
-    } else {
-      presence = 'DISCORD_RPC_CLIENT_ID must be a Discord application ID.';
     }
 
     return { ok: true, exePath, gameKey, presence, running: runningProcesses.get(gameKey) === proc && !proc.killed };
