@@ -428,18 +428,62 @@ body {
 .modal-list { flex: 1; overflow-y: auto; margin-top: 10px; border: 1px solid var(--bg-darkest); border-radius: var(--radius-md); }
 
 .modal-item {
-  padding: 8px;
+  width: 100%;
+  padding: 8px 12px 8px 8px;
+  border: 0;
   border-bottom: 1px solid var(--bg-darkest);
+  background-color: transparent;
   cursor: pointer;
   color: var(--text-muted);
+  font: inherit;
+  text-align: left;
   display: flex;
   align-items: center;
+  gap: 12px;
 }
 
-.modal-item:hover { background-color: var(--bg-hover); color: var(--text-normal); }
-.modal-item-info { margin-left: 10px; flex: 1; }
+.modal-item:hover, .modal-item.selected { background-color: var(--bg-hover); color: var(--text-normal); }
+.modal-item:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.modal-item-info { margin-left: 10px; flex: 1; min-width: 0; }
 .modal-item-name { font-weight: bold; display: block; }
-.modal-item-exe { font-size: 0.8em; opacity: 0.6; font-family: consolas, monospace; }
+.modal-item-exe {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font: 0.8em consolas, monospace;
+}
+.modal-item-action { flex-shrink: 0; color: var(--brand); font-size: 12px; font-weight: bold; }
+
+.executable-picker {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--bg-darkest);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-card);
+  color: var(--text-normal);
+}
+.executable-picker fieldset { display: grid; gap: 6px; min-width: 0; margin: 8px 0 0; padding: 0; border: 0; }
+.executable-picker label, .executable-hint { color: var(--text-muted); font-size: 13px; }
+.executable-picker .search-input { min-width: 0; }
+.executable-picker [hidden] { display: none; }
+.executable-error { color: var(--danger); font-size: 13px; }
+.executable-error:empty { display: none; }
+.executable-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.executable-actions button { width: auto; height: auto; padding: 8px 14px; }
+.executable-actions button:disabled { opacity: 0.6; cursor: wait; }
+
+.game-location-path {
+  margin: 10px 0;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-darkest);
+  color: var(--text-normal);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+#gameLocationModal .executable-actions { margin-top: 12px; }
 
 .context-menu {
   position: fixed;

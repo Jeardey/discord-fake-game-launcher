@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('launcherApi', {
   selectGame: (game) => ipcRenderer.invoke('launcher/selectGame', game),
   launchGame: (game) => ipcRenderer.invoke('launcher/launchGame', game),
   stopGame: (game) => ipcRenderer.invoke('launcher/stopGame', game),
+  openGameFolder: (game) => ipcRenderer.invoke('launcher/openGameFolder', game),
 
   // Events
   onGameExited: (handler) => {

@@ -28,6 +28,17 @@ const addGameModal = document.getElementById('addGameModal');
 const modalListEl = document.getElementById('modalList');
 const searchInput = document.getElementById('searchInput');
 const modalSearchInput = document.getElementById('modalSearchInput');
+const executablePicker = document.getElementById('executablePicker');
+const executableFields = document.getElementById('executableFields');
+const executableOptions = document.getElementById('executableOptions');
+const customExecutable = document.getElementById('customExecutable');
+const executableError = document.getElementById('executableError');
+let databaseSelection = null;
+const gameLocationModal = document.getElementById('gameLocationModal');
+const closeGameLocation = document.getElementById('closeGameLocation');
+const openGameFolder = document.getElementById('openGameFolder');
+const gameLocationError = document.getElementById('gameLocationError');
+let locationGame = null;
 const contextMenuEl = document.getElementById('contextMenu');
 
 // Update modal
@@ -55,7 +66,10 @@ function log(msg, type = '') {
   const div = document.createElement('div');
   div.className = `log-entry ${type}`;
   const t = new Date().toLocaleTimeString([], { hour12: false });
-  div.innerHTML = `<span class="log-time">[${t}]</span> ${msg}`;
+  const time = document.createElement('span');
+  time.className = 'log-time';
+  time.textContent = `[${t}]`;
+  div.append(time, ` ${msg}`);
   logArea.appendChild(div);
   logArea.scrollTop = logArea.scrollHeight;
 }
@@ -150,9 +164,11 @@ function renderMainList(filter = '') {
 
     div.innerHTML = `
       <div class="game-status-dot ${running ? 'active' : ''}" aria-label="${running ? 'Running' : 'Stopped'}"></div>
-      <div style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${game.name}</div>
+      <div class="game-item-name" style="flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"></div>
       <div class="fav-icon">${starSvg}</div>
     `;
+    div.querySelector('.game-item-name').textContent = game.name;
+    div.title = game.exe;
 
     div.addEventListener('click', async (e) => {
       if (e.target.closest('.fav-icon')) {
@@ -281,10 +297,12 @@ function openModal() {
   addGameModal.style.display = 'flex';
   modalSearchInput.value = '';
   resetAndRenderModal('');
+  modalSearchInput.focus();
 }
 
 function closeModal() {
   addGameModal.style.display = 'none';
+  hideExecutablePicker();
 }
 
 function showUpdateModal(payload) {
@@ -427,7 +445,7 @@ function debounce(fn, waitMs) {
 }
 
 function resetAndRenderModal(filter) {
-    updateDetailsPanel();
+  hideExecutablePicker();
   modalState = {
     filter: String(filter || ''),
     offset: 0,
@@ -439,95 +457,97 @@ function resetAndRenderModal(filter) {
   renderNextModalPage();
 }
 
-// --- NEW DETECTION WARNING PROMISE HELPERS ---
-function promptDetectionWarning() {
-  return new Promise((resolve) => {
-    const modal = document.getElementById('warningModal');
-    const closeBtn = document.getElementById('warningCloseBtn');
-    const cancelBtn = document.getElementById('warningCancelBtn');
-    const confirmBtn = document.getElementById('warningConfirmBtn');
-
-    if (!modal) return resolve(true);
-
-    modal.style.display = 'flex';
-
-    const handleChoice = (proceed) => {
-      modal.style.display = 'none';
-      closeBtn.onclick = null;
-      cancelBtn.onclick = null;
-      confirmBtn.onclick = null;
-      resolve(proceed);
-    };
-
-    closeBtn.onclick = () => handleChoice(false);
-    cancelBtn.onclick = () => handleChoice(false);
-    confirmBtn.onclick = () => handleChoice(true);
-  });
+function hideExecutablePicker() {
+  databaseSelection?.row.classList.remove('selected');
+  databaseSelection = null;
+  executablePicker.hidden = true;
 }
-// ---------------------------------------------
+
+function updateCustomExecutableField() {
+  const custom = executableOptions.value === '';
+  document.getElementById('customExecutableLabel').hidden = !custom;
+  document.getElementById('executableHint').hidden = !custom;
+  customExecutable.hidden = !custom;
+  customExecutable.required = custom;
+  executableError.textContent = '';
+  document.getElementById('addExecutable').textContent = custom ? 'Create and Add' : 'Add to Library';
+  return custom;
+}
+
+function showExecutablePicker(game, row) {
+  if (executableFields.disabled) return;
+  hideExecutablePicker();
+  databaseSelection = { game, row };
+  row.classList.add('selected');
+  document.getElementById('executableGameName').textContent = game.name;
+  executablePicker.reset();
+
+  const options = game.executables.map(exe => {
+    const option = new Option(exe.name, exe.name);
+    if (exe.isLauncher) option.text += ' (launcher)';
+    option.disabled = myGames.some(saved => saved.appId === game.id &&
+      saved.exe.replace(/\\/g, '/').toLowerCase() === exe.name.replace(/\\/g, '/').toLowerCase());
+    if (option.disabled) option.text += ' (added)';
+    return option;
+  });
+  options.push(new Option('Custom filename…', ''));
+  executableOptions.replaceChildren(...options);
+  executableOptions.value = options.find(option => !option.disabled).value;
+  executableOptions.hidden = game.executables.length === 0;
+  document.getElementById('executableOptionsLabel').hidden = executableOptions.hidden;
+  executablePicker.hidden = false;
+  const custom = updateCustomExecutableField();
+  (executableOptions.hidden && custom ? customExecutable : executableOptions).focus();
+}
 
 async function renderNextModalPage() {
-  if (modalState.loading) return;
-  modalState.loading = true;
+  const state = modalState;
+  if (state.loading) return;
+  state.loading = true;
 
   let page;
   try {
-    page = await launcherApi.getDatabaseGames(modalState.filter, modalState.offset, modalState.limit);
-  } catch (e) {
-    modalState.loading = false;
-    modalListEl.innerHTML = `<div style="padding:20px; text-align:center;">Database not ready. Try again. (${String(e.message || e)})</div>`;
-      updateDetailsPanel();
+    page = await launcherApi.getDatabaseGames(state.filter, state.offset, state.limit);
+  } catch {
+    state.loading = false;
+    if (state === modalState) modalListEl.textContent = 'Database not ready. Try again.';
     return;
   }
+  if (state !== modalState) return;
 
   const frag = document.createDocumentFragment();
   const items = Array.isArray(page?.items) ? page.items : [];
 
   for (const game of items) {
-    if (myGames.some(mg => mg.appId === game.id && mg.exe === game.exe)) continue;
-
-    const div = document.createElement('div');
-    updateDetailsPanel();
-    div.className = 'modal-item';
-    div.innerHTML = `
-      <div class="modal-item-info">
-        <span class="modal-item-name">${game.name}</span>
-        <span class="modal-item-exe">${game.exe}</span>
-      </div>
-      <div style="color:var(--brand); font-weight:bold; font-size:12px;">+ ADD</div>
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'modal-item';
+    row.innerHTML = `
+      <span class="modal-item-info">
+        <span class="modal-item-name"></span>
+        <span class="modal-item-exe"></span>
+      </span>
+      <span class="modal-item-action">Select</span>
     `;
-
-    div.onclick = async () => {
-      // --- CHECK DETECTION FLAG BEFORE ADDING ---
-      if (game.usesNewDetection) {
-        const userWantsToProceed = await promptDetectionWarning();
-        if (!userWantsToProceed) {
-          log(`Cancelled adding ${game.name}.`, 'log-entry');
-          return; // Abort silently
-        }
-      }
-      // ------------------------------------------
-
-      const installed = await launcherApi.addGame(game);
-      log(`Installed ${installed.name} successfully.`, 'log-success');
-      closeModal();
-      await refreshMyGames();
-      await selectGame(myGames[myGames.length - 1]);
-    };
-
-    frag.appendChild(div);
+    row.querySelector('.modal-item-name').textContent = game.name;
+    const executables = game.executables.map(exe => exe.name).join(', ');
+    const subtitle = row.querySelector('.modal-item-exe');
+    subtitle.textContent = executables || 'No Windows executable listed';
+    subtitle.title = executables;
+    row.addEventListener('click', () => showExecutablePicker(game, row));
+    frag.appendChild(row);
   }
 
   modalListEl.appendChild(frag);
 
   const hasAnyRows = modalListEl.querySelector('.modal-item') != null;
-  if (!hasAnyRows && modalState.offset === 0) {
+  if (!hasAnyRows && state.offset === 0) {
     modalListEl.innerHTML = `<div style="padding:20px; text-align:center;">No results.</div>`;
   }
 
-  modalState.hasMore = Boolean(page?.hasMore);
-  modalState.offset += Number.isFinite(page?.items?.length) ? page.items.length : items.length;
-  modalState.loading = false;
+  state.hasMore = Boolean(page?.hasMore);
+  state.offset += items.length;
+  state.loading = false;
 }
 
 async function refreshMyGames() {
@@ -551,47 +571,113 @@ async function ensureDatabaseSynced() {
   }
 }
 
-launchBtn.addEventListener('click', async () => {
-  if (!selectedGame) return;
+function hideGameLocation() {
+  gameLocationModal.style.display = 'none';
+  locationGame = null;
+  launchBtn.focus();
+}
 
-  const selectedKey = makeGameKey(selectedGame);
-  const currentlyRunning = isGameRunning(selectedGame);
+async function startGameAndShowLocation(game) {
+  let result;
+  launchBtn.disabled = true;
+  try {
+    result = await launcherApi.launchGame(game);
+  } catch (error) {
+    result = { ok: false, error: error.message };
+  } finally {
+    launchBtn.disabled = false;
+  }
 
-  if (!currentlyRunning) {
-    launchBtn.classList.add('running');
-    document.getElementById('launchBtnText').innerText = 'Stop Playing';
-    document.getElementById('playIcon').style.display = 'none';
-    document.getElementById('stopIcon').style.display = 'block';
+  const gameKey = makeGameKey(game);
+  if (result.running) runningGames.add(gameKey);
+  else runningGames.delete(gameKey);
+  renderMainList(searchInput.value);
+  syncSelectedGameLaunchState();
 
-    statusDot.style.backgroundColor = 'var(--success)';
-    statusDot.style.color = 'var(--success)';
-    statusText.innerText = 'Playing Now';
-    statusText.style.color = 'var(--success)';
-
-    const r = await launcherApi.launchGame(selectedGame);
-    if (r.ok) {
-      runningGames.add(selectedKey);
-      renderMainList(searchInput.value);
-      syncSelectedGameLaunchState();
-      log(`Process started: ${selectedGame.exe}`, 'log-success');
-    } else {
-      log(`Failed to launch: ${r.error}`, 'log-danger');
-      launchBtn.classList.remove('running');
-      resetHeroState();
-    }
+  let status = `Could not start ${game.name}.`;
+  if (result.ok) {
+    status = result.running ? `${game.name} is running.` : `${game.name} exited.`;
+    if (result.running && !result.alreadyRunning) log(`Process started: ${game.exe}`, 'log-success');
   } else {
-    await launcherApi.stopGame(selectedGame);
-    runningGames.delete(selectedKey);
+    log(`Failed to launch: ${result.error}`, 'log-danger');
+  }
+
+  locationGame = game;
+  document.getElementById('gameLocationStatus').textContent = status;
+  document.getElementById('gameLocationPath').textContent = result.exePath || '';
+  document.getElementById('gamePresenceStatus').textContent = result.presence || '';
+  gameLocationError.textContent = result.error || '';
+  openGameFolder.disabled = !result.exePath;
+  gameLocationModal.style.display = 'flex';
+  closeGameLocation.focus();
+}
+
+launchBtn.addEventListener('click', async () => {
+  const game = selectedGame;
+  if (!game) return;
+  if (isGameRunning(game)) {
+    await launcherApi.stopGame(game);
+    runningGames.delete(makeGameKey(game));
     renderMainList(searchInput.value);
     syncSelectedGameLaunchState();
     log('Process terminated.', 'log-danger');
+  } else {
+    await startGameAndShowLocation(game);
   }
 });
 
+closeGameLocation.onclick = hideGameLocation;
+openGameFolder.onclick = async () => {
+  const game = locationGame;
+  if (!game) return;
+  const result = await launcherApi.openGameFolder(game);
+  if (!result.ok && locationGame === game) gameLocationError.textContent = result.error;
+};
+
 document.getElementById('openAddModalBtn').onclick = openModal;
-document.getElementById('closeModalBtn').onclick = closeModal;
+document.getElementById('closeModalBtn').onclick = () => {
+  if (!executableFields.disabled) closeModal();
+};
+document.getElementById('cancelExecutable').onclick = () => {
+  const row = databaseSelection?.row;
+  hideExecutablePicker();
+  row?.focus();
+};
+executableOptions.addEventListener('change', () => {
+  if (updateCustomExecutableField()) customExecutable.focus();
+});
+customExecutable.addEventListener('input', () => { executableError.textContent = ''; });
+executablePicker.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!databaseSelection || executableFields.disabled) return;
+  const { game } = databaseSelection;
+  const custom = executableOptions.value === '';
+  const exe = custom ? customExecutable.value : executableOptions.value;
+  executableFields.disabled = true;
+  modalSearchInput.disabled = true;
+  executableError.textContent = '';
+
+  try {
+    const installed = await launcherApi.addGame({ id: game.id, exe, custom });
+    await refreshMyGames();
+    const saved = myGames.find(entry => makeGameKey(entry) === makeGameKey(installed));
+    await selectGame(saved || installed);
+    log(`Added ${installed.name} (${installed.exe}) to your library.`, 'log-success');
+    await startGameAndShowLocation(saved || installed);
+    closeModal();
+  } catch (error) {
+    executableError.textContent = String(error.message || error).replace(/^.*?Error:\s*/, '');
+  } finally {
+    executableFields.disabled = false;
+    modalSearchInput.disabled = false;
+  }
+});
 searchInput.addEventListener('input', (e) => renderMainList(e.target.value));
-const onModalSearch = debounce((value) => resetAndRenderModal(value), 200);
+const onModalSearch = debounce((value) => {
+  if (addGameModal.style.display === 'flex' && modalSearchInput.value === value && !executableFields.disabled) {
+    resetAndRenderModal(value);
+  }
+}, 200);
 modalSearchInput.addEventListener('input', (e) => onModalSearch(e.target.value));
 
 modalListEl.addEventListener('scroll', () => {
@@ -613,7 +699,10 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') closeContextMenu();
+  if (e.key === 'Escape') {
+    closeContextMenu();
+    if (locationGame) hideGameLocation();
+  }
 });
 
 window.addEventListener('blur', () => closeContextMenu());
@@ -665,6 +754,9 @@ launcherApi.onGameExited((payload = {}) => {
   if (!exitedKey) return;
 
   runningGames.delete(exitedKey);
+  if (locationGame && makeGameKey(locationGame) === exitedKey) {
+    document.getElementById('gameLocationStatus').textContent = `${locationGame.name} exited.`;
+  }
   renderMainList(searchInput.value);
   if (selectedGame && makeGameKey(selectedGame) === exitedKey) {
     syncSelectedGameLaunchState();

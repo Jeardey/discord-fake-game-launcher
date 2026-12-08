@@ -5,7 +5,9 @@ const fs = require('fs');
 const fsp = require('fs/promises');
 const os = require('os');
 const { spawn } = require('child_process');
+const { once } = require('node:events');
 const { makeGameKey } = require('./launcher-state');
+const { publishDiscordActivity } = require('./discord-rpc');
 
 const DISCORD_DETECTABLE_URL = 'https://discord.com/api/applications/detectable';
 
@@ -38,14 +40,12 @@ function sanitizeFolderName(name) {
     .slice(0, 128);
 }
 
-function fallbackExeNameFromTitle(name) {
-  const base = sanitizeFolderName(String(name || 'Game'))
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 120);
-
-  const safeBase = base || 'Game';
-  return safeBase.toLowerCase().endsWith('.exe') ? safeBase : `${safeBase}.exe`;
+function isWindowsPathComponent(name) {
+  return Boolean(name)
+    && name.length <= 255
+    && !/[<>:"/\\|?*\x00-\x1f]/.test(name)
+    && !/[. ]$/.test(name)
+    && !/^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9¹²³]) *(?:\.|$)/i.test(name);
 }
 
 function normalizeExeRelPath(exeName) {
@@ -54,33 +54,41 @@ function normalizeExeRelPath(exeName) {
     .replace(/\//g, path.sep);
 }
 
-function pickBestExecutable(appEntry) {
+function isWindowsRelativePath(value) {
+  return value.split(/[\\/]/).every(isWindowsPathComponent);
+}
+
+function isExeName(value) {
+  return /(?:^|[\\/])[^\\/]+\.exe$/i.test(value);
+}
+
+function executableKey(value) {
+  return value.replace(/\\/g, '/').toLowerCase();
+}
+
+function getWindowsExecutables(appEntry) {
   const exes = Array.isArray(appEntry.executables) ? appEntry.executables : [];
-
-  const nonLauncherWin32 = exes.find(e =>
-    String(e?.os || '').toLowerCase() === 'win32' && !e?.is_launcher && e?.name);
-  if (nonLauncherWin32) return nonLauncherWin32;
-
-  const anyWin32 = exes.find(e =>
-    String(e?.os || '').toLowerCase() === 'win32' && e?.name);
-  return anyWin32 || null;
+  const options = new Map();
+  for (const exe of exes) {
+    if (String(exe?.os || '').toLowerCase() !== 'win32' || typeof exe.name !== 'string') continue;
+    const name = exe.name.trim();
+    if (!isExeName(name) || !isWindowsRelativePath(name)) continue;
+    const key = executableKey(name);
+    if (!options.has(key) || (options.get(key).isLauncher && !exe.is_launcher)) {
+      options.set(key, { name, isLauncher: Boolean(exe.is_launcher) });
+    }
+  }
+  return [...options.values()].sort((a, b) => Number(a.isLauncher) - Number(b.isLauncher));
 }
 
 function toDatabaseGames(detectableApps) {
   const result = [];
   for (const appEntry of detectableApps || []) {
     if (!appEntry?.name) continue;
-    const bestExe = pickBestExecutable(appEntry);
-
-    const appId = String(appEntry.id || '');
-    const exeName = bestExe?.name ? String(bestExe.name) : fallbackExeNameFromTitle(appEntry.name);
-
     result.push({
-      id: appId,
+      id: String(appEntry.id || ''),
       name: String(appEntry.name),
-      exe: exeName,
-      isLauncher: Boolean(bestExe?.is_launcher),
-      usesNewDetection: !bestExe || !bestExe.name, // <-- FLAG FOR FRONTEND
+      executables: getWindowsExecutables(appEntry),
       _nameLower: String(appEntry.name).toLowerCase()
     });
   }
@@ -118,16 +126,15 @@ function pageDatabaseGames({ filter, offset, limit }) {
 
   for (let i = 0; i < games.length; i++) {
     const g = games[i];
-    if (term && !g._nameLower.includes(term)) continue;
+    if (term && !g._nameLower.includes(term) &&
+      !g.executables.some(exe => exe.name.toLowerCase().includes(term))) continue;
 
     if (matchIndex >= start && items.length < pageSize) {
       // Strip internal fields before crossing IPC boundary
       items.push({
         id: g.id,
         name: g.name,
-        exe: g.exe,
-        isLauncher: g.isLauncher,
-        usesNewDetection: g.usesNewDetection // <-- SEND TO FRONTEND
+        executables: g.executables
       });
     }
 
@@ -212,7 +219,7 @@ async function findDummyGameTemplate() {
   }
 
   // Repo-relative fallback (dev): ../src/DummyGame/bin/**/DummyGame.exe
-  const repoRoot = path.resolve(app.getAppPath(), '..', '..');
+  const repoRoot = path.resolve(__dirname, '..', '..');
   const dummyProjBin = path.join(repoRoot, 'src', 'DummyGame', 'bin');
   if (!fs.existsSync(dummyProjBin)) return null;
 
@@ -253,28 +260,25 @@ async function findDummyGameTemplate() {
   return null;
 }
 
-async function ensureFakeExeForGame(game, paths) {
-  const dummySourceExe = await findDummyGameTemplate();
-  if (!dummySourceExe) {
-    throw new Error('Could not find DummyGame.exe. Run: npm run build:dummy (from electron/), or set DUMMYGAME_EXE env var to the built DummyGame.exe path.');
-  }
-
-  ensureDirSync(paths.gamesRoot);
-
+function getGameExecutablePath(game, paths) {
   const appIdFolder = game.appId ? String(game.appId) : sanitizeFolderName(game.name);
+  const exe = String(game.exe || '');
+  if (!isWindowsPathComponent(appIdFolder) || !isWindowsRelativePath(exe)) {
+    throw new Error('Invalid executable path.');
+  }
+  return path.join(paths.gamesRoot, appIdFolder, normalizeExeRelPath(exe));
+}
 
-  const exeRelPath = normalizeExeRelPath(game.exe);
-  const exeFolderPart = path.dirname(exeRelPath) === '.' ? '' : path.dirname(exeRelPath);
-  const exeFileName = path.basename(exeRelPath);
-
-  const gameFolder = path.join(paths.gamesRoot, appIdFolder, exeFolderPart);
-  ensureDirSync(gameFolder);
-
-  const destExePath = path.join(gameFolder, exeFileName);
+async function ensureFakeExeForGame(game, paths) {
+  const destExePath = getGameExecutablePath(game, paths);
+  const gameFolder = path.dirname(destExePath);
 
   if (!fs.existsSync(destExePath)) {
-    // Copy main exe but rename to target exe file name
-    await fsp.copyFile(dummySourceExe, destExePath);
+    const dummySourceExe = await findDummyGameTemplate();
+    if (!dummySourceExe) {
+      throw new Error('Could not find DummyGame.exe. Run: npm run build:dummy (from electron/), or set DUMMYGAME_EXE env var to the built DummyGame.exe path.');
+    }
+    ensureDirSync(gameFolder);
 
     // Copy sidecar files DummyGame.* from source dir
     const sourceDir = path.dirname(dummySourceExe);
@@ -291,13 +295,16 @@ async function ensureFakeExeForGame(game, paths) {
         await fsp.copyFile(src, dest);
       }
     }
+
+    await fsp.copyFile(dummySourceExe, destExePath);
   }
 
-  return { destExePath, workingDirectory: path.dirname(destExePath) };
+  return { destExePath, workingDirectory: gameFolder };
 }
 
 let mainWindow = null;
 let runningProcesses = new Map();
+const pendingLaunches = new Map();
 
 let pendingUpdateInfo = null;
 
@@ -457,24 +464,40 @@ ipcMain.handle('launcher/addGame', async (_evt, game) => {
   const paths = getUserDataPaths();
   ensureDirSync(paths.userData);
 
-  const myGames = await readJsonIfExists(paths.myGamesPath, []);
-  const safeList = Array.isArray(myGames) ? myGames : [];
+  const appId = String(game?.id || '');
+  const catalogGame = databaseCache.games.find(item => item.id === appId);
+  if (!catalogGame) throw new Error('This app is no longer in the database. Please reopen the Database.');
+
+  const input = typeof game?.exe === 'string' ? game.exe.trim() : '';
+  let exe;
+  if (game?.custom === true) {
+    if (!input) throw new Error('Enter a Windows executable filename, such as game.exe.');
+    exe = /\.exe$/i.test(input) ? input : `${input}.exe`;
+    if (!isWindowsPathComponent(input) || !isExeName(exe) || !isWindowsPathComponent(exe)) {
+      throw new Error('Enter a valid Windows .exe filename without folders.');
+    }
+  } else {
+    const option = catalogGame.executables.find(item => item.name === input);
+    if (!option) throw new Error('Choose a listed executable or enter a custom filename.');
+    exe = option.name;
+  }
 
   const entry = {
-    appId: String(game?.id || ''),
-    name: String(game?.name || 'Game'),
-    exe: String(game?.exe || ''),
+    appId,
+    name: catalogGame.name,
+    exe,
     isFavorite: false
   };
 
-  // Avoid duplicates by (appId + exe)
-  const key = `${entry.appId}::${entry.exe}`;
-  const existingKey = (g) => `${String(g?.appId || '')}::${String(g?.exe || '')}`;
-  if (!safeList.some(g => existingKey(g) === key)) {
-    safeList.push(entry);
-    await writeJson(paths.myGamesPath, safeList);
-  }
+  await ensureFakeExeForGame(entry, paths);
+  const myGames = await readJsonIfExists(paths.myGamesPath, []);
+  const safeList = Array.isArray(myGames) ? myGames : [];
+  const existing = safeList.find(g => g?.appId === appId &&
+    executableKey(String(g.exe || '')) === executableKey(exe));
+  if (existing) return existing;
 
+  safeList.push(entry);
+  await writeJson(paths.myGamesPath, safeList);
   return entry;
 });
 
@@ -572,39 +595,83 @@ ipcMain.handle('launcher/selectGame', async (_evt, game) => {
   return true;
 });
 
-ipcMain.handle('launcher/launchGame', async (_evt, game) => {
+ipcMain.handle('launcher/openGameFolder', async (_evt, game) => {
   const paths = getUserDataPaths();
-  ensureDirSync(paths.userData);
-
-  const gameKey = makeGameKey(game);
-  const existing = gameKey ? runningProcesses.get(gameKey) : null;
-  if (existing && !existing.killed && existing.exitCode === null) {
-    return { ok: true, exePath: existing.spawnargs?.[0] || '', gameKey, alreadyRunning: true };
+  try {
+    const folder = path.dirname(getGameExecutablePath(game, paths));
+    const error = await shell.openPath(folder);
+    return { ok: !error, error };
+  } catch (error) {
+    return { ok: false, error: error.message };
   }
+});
 
-  const { destExePath, workingDirectory } = await ensureFakeExeForGame(game, paths);
-
-  const displayName = String(game?.name || path.basename(destExePath));
-
-  const proc = spawn(destExePath, [displayName], {
-    cwd: workingDirectory,
-    windowsHide: false,
-    stdio: 'ignore'
-  });
-
-  runningProcesses.set(gameKey, proc);
-
-  proc.once('exit', () => {
-    runningProcesses.delete(gameKey);
-    mainWindow?.webContents.send('launcher/gameExited', {
-      gameKey,
-      appId: String(game?.appId || ''),
-      exe: String(game?.exe || ''),
-      name: String(game?.name || '')
+async function startGameProcess(game, gameKey) {
+  const paths = getUserDataPaths();
+  let exePath;
+  try {
+    exePath = getGameExecutablePath(game, paths);
+    await ensureFakeExeForGame(game, paths);
+    const displayName = String(game.name || path.basename(exePath));
+    const proc = spawn(exePath, [displayName], {
+      cwd: path.dirname(exePath),
+      windowsHide: false,
+      stdio: 'ignore'
     });
-  });
+    const activityLifetime = new AbortController();
+    runningProcesses.set(gameKey, proc);
 
-  return { ok: true, exePath: destExePath, gameKey };
+    proc.once('exit', () => {
+      activityLifetime.abort();
+      if (runningProcesses.get(gameKey) === proc) runningProcesses.delete(gameKey);
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('launcher/gameExited', { gameKey });
+      }
+    });
+    try {
+      await once(proc, 'spawn');
+    } catch (error) {
+      runningProcesses.delete(gameKey);
+      throw error;
+    }
+    proc.on('error', error => console.error(error.message));
+
+    const clientId = (process.env.DISCORD_RPC_CLIENT_ID || '').trim();
+    let presence = 'Discord Rich Presence requires DISCORD_RPC_CLIENT_ID.';
+    if (/^\d{17,20}$/.test(clientId)) {
+      try {
+        await publishDiscordActivity({ clientId, pid: proc.pid, name: displayName, signal: activityLifetime.signal });
+        presence = 'Discord accepted the Rich Presence update.';
+      } catch (error) {
+        presence = activityLifetime.signal.aborted
+          ? 'The process exited before Rich Presence could be set.'
+          : error.message;
+      }
+    } else if (clientId) {
+      presence = 'DISCORD_RPC_CLIENT_ID must be a Discord application ID.';
+    }
+
+    return { ok: true, exePath, gameKey, presence, running: runningProcesses.get(gameKey) === proc && !proc.killed };
+  } catch (error) {
+    return { ok: false, exePath, error: error.message };
+  }
+}
+
+ipcMain.handle('launcher/launchGame', async (_evt, game) => {
+  const gameKey = makeGameKey(game);
+  if (!gameKey || !game?.exe) return { ok: false, error: 'Choose a saved executable first.' };
+  if (pendingLaunches.has(gameKey)) return pendingLaunches.get(gameKey);
+  const existing = runningProcesses.get(gameKey);
+  if (existing && !existing.killed && existing.exitCode === null) {
+    return { ok: true, exePath: existing.spawnfile, gameKey, running: true, alreadyRunning: true };
+  }
+  const launch = startGameProcess(game, gameKey);
+  pendingLaunches.set(gameKey, launch);
+  try {
+    return await launch;
+  } finally {
+    pendingLaunches.delete(gameKey);
+  }
 });
 
 ipcMain.handle('launcher/stopGame', async (_evt, game) => {

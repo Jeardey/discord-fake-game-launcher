@@ -98,9 +98,40 @@
       </div>
       <div class="modal-body">
         <div class="search-wrapper">
-          <input type="text" class="search-input" id="modalSearchInput" placeholder="Search for games..." />
+          <input type="search" class="search-input" id="modalSearchInput" placeholder="Search games, apps, or executables..." aria-label="Search games, apps, or executables" />
         </div>
         <div class="modal-list" id="modalList"></div>
+        <form class="executable-picker" id="executablePicker" hidden>
+          <strong id="executableGameName"></strong>
+          <fieldset id="executableFields">
+            <label id="executableOptionsLabel" for="executableOptions">Windows executable</label>
+            <select class="search-input" id="executableOptions"></select>
+            <label id="customExecutableLabel" for="customExecutable">Executable filename</label>
+            <input class="search-input" id="customExecutable" placeholder="game.exe" maxlength="255" spellcheck="false" aria-describedby="executableHint executableError" />
+            <div class="executable-hint" id="executableHint">Enter the exact filename. The launcher adds .exe if needed.</div>
+            <div class="executable-error" id="executableError" role="alert"></div>
+            <div class="executable-actions">
+              <button type="button" class="btn-add-game" id="cancelExecutable">Cancel</button>
+              <button type="submit" class="btn-main" id="addExecutable">Add to Library</button>
+            </div>
+          </fieldset>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="gameLocationModal" role="dialog" aria-modal="true" aria-labelledby="gameLocationTitle">
+    <div class="modal-container">
+      <div class="modal-header" id="gameLocationTitle">Simulated executable</div>
+      <div class="modal-body">
+        <div id="gameLocationStatus" role="status"></div>
+        <code class="game-location-path" id="gameLocationPath"></code>
+        <div class="executable-hint" id="gamePresenceStatus"></div>
+        <div class="executable-error" id="gameLocationError" role="alert"></div>
+        <div class="executable-actions">
+          <button type="button" class="btn-add-game" id="closeGameLocation">Close</button>
+          <button type="button" class="btn-main" id="openGameFolder">Open Folder</button>
+        </div>
       </div>
     </div>
   </div>
@@ -129,38 +160,6 @@
   </div>
 
   <div class="context-menu" id="contextMenu" style="display:none;"></div>
-
-  <div class="modal-overlay" id="warningModal" style="display: none;">
-    <div class="modal-container" style="width: 460px;">
-      <div class="modal-header">
-        <span style="color: #faa61a; display: flex; align-items: center;">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right: 8px;">
-            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
-            <line x1="12" y1="9" x2="12" y2="13"></line>
-            <line x1="12" y1="17" x2="12.01" y2="17"></line>
-          </svg>
-          Detection System Warning
-        </span>
-        <svg style="cursor:pointer;" id="warningCloseBtn" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <line x1="18" y1="6" x2="6" y2="18"></line>
-          <line x1="6" y1="6" x2="18" y2="18"></line>
-        </svg>
-      </div>
-      <div class="modal-body">
-        <div style="color: var(--text-normal); font-weight: 600; margin-bottom: 8px;">This program uses Discord's new detection mechanism.</div>
-        <div style="color: var(--text-muted); font-size: 13px; margin-bottom: 12px; line-height: 1.4;">
-          Discord did not provide an explicit executable filename for this program in their database.
-        </div>
-        <div style="color: var(--text-muted); font-size: 13px; margin-bottom: 20px; line-height: 1.4;">
-          The launcher will use a fallback executable, but it may not work properly for tracking quests.
-        </div>
-        <div style="display:flex; gap:10px; justify-content:flex-end;">
-          <button class="btn-main" style="background-color: transparent; border: 1px solid var(--text-muted); color: var(--text-normal);" id="warningCancelBtn">Cancel</button>
-          <button class="btn-add-game" style="background-color: #faa61a; color: #fff; border: none;" id="warningConfirmBtn">Add Anyway</button>
-        </div>
-      </div>
-    </div>
-  </div>
 
   <script src="renderer.js"></script>
 </body>
