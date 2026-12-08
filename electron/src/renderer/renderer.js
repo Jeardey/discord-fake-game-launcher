@@ -577,7 +577,15 @@ function hideGameLocation() {
   launchBtn.focus();
 }
 
-async function startGameAndShowLocation(game) {
+function showGameLocation(game, exePath) {
+  locationGame = game;
+  document.getElementById('gameLocationPath').textContent = exePath;
+  gameLocationError.textContent = '';
+  gameLocationModal.style.display = 'flex';
+  closeGameLocation.focus();
+}
+
+async function startGame(game) {
   let result;
   launchBtn.disabled = true;
   try {
@@ -594,22 +602,12 @@ async function startGameAndShowLocation(game) {
   renderMainList(searchInput.value);
   syncSelectedGameLaunchState();
 
-  let status = `Could not start ${game.name}.`;
   if (result.ok) {
-    status = result.running ? `${game.name} is running.` : `${game.name} exited.`;
     if (result.running && !result.alreadyRunning) log(`Process started: ${game.exe}`, 'log-success');
+    if (result.presence) log(result.presence);
   } else {
     log(`Failed to launch: ${result.error}`, 'log-danger');
   }
-
-  locationGame = game;
-  document.getElementById('gameLocationStatus').textContent = status;
-  document.getElementById('gameLocationPath').textContent = result.exePath || '';
-  document.getElementById('gamePresenceStatus').textContent = result.presence || '';
-  gameLocationError.textContent = result.error || '';
-  openGameFolder.disabled = !result.exePath;
-  gameLocationModal.style.display = 'flex';
-  closeGameLocation.focus();
 }
 
 launchBtn.addEventListener('click', async () => {
@@ -622,7 +620,7 @@ launchBtn.addEventListener('click', async () => {
     syncSelectedGameLaunchState();
     log('Process terminated.', 'log-danger');
   } else {
-    await startGameAndShowLocation(game);
+    await startGame(game);
   }
 });
 
@@ -658,13 +656,14 @@ executablePicker.addEventListener('submit', async (event) => {
   executableError.textContent = '';
 
   try {
-    const installed = await launcherApi.addGame({ id: game.id, exe, custom });
+    const { game: installed, exePath } = await launcherApi.addGame({ id: game.id, exe, custom });
     await refreshMyGames();
     const saved = myGames.find(entry => makeGameKey(entry) === makeGameKey(installed));
     await selectGame(saved || installed);
     log(`Added ${installed.name} (${installed.exe}) to your library.`, 'log-success');
-    await startGameAndShowLocation(saved || installed);
     closeModal();
+    if (game.executables.length === 0) showGameLocation(installed, exePath);
+    else launchBtn.focus();
   } catch (error) {
     executableError.textContent = String(error.message || error).replace(/^.*?Error:\s*/, '');
   } finally {
@@ -754,9 +753,6 @@ launcherApi.onGameExited((payload = {}) => {
   if (!exitedKey) return;
 
   runningGames.delete(exitedKey);
-  if (locationGame && makeGameKey(locationGame) === exitedKey) {
-    document.getElementById('gameLocationStatus').textContent = `${locationGame.name} exited.`;
-  }
   renderMainList(searchInput.value);
   if (selectedGame && makeGameKey(selectedGame) === exitedKey) {
     syncSelectedGameLaunchState();

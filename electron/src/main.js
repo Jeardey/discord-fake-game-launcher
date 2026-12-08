@@ -490,16 +490,16 @@ ipcMain.handle('launcher/addGame', async (_evt, game) => {
     isFavorite: false
   };
 
-  await ensureFakeExeForGame(entry, paths);
+  const { destExePath } = await ensureFakeExeForGame(entry, paths);
   const myGames = await readJsonIfExists(paths.myGamesPath, []);
   const safeList = Array.isArray(myGames) ? myGames : [];
   const existing = safeList.find(g => g?.appId === appId &&
     executableKey(String(g.exe || '')) === executableKey(exe));
-  if (existing) return existing;
+  if (existing) return { game: existing, exePath: destExePath };
 
   safeList.push(entry);
   await writeJson(paths.myGamesPath, safeList);
-  return entry;
+  return { game: entry, exePath: destExePath };
 });
 
 ipcMain.handle('launcher/toggleFavorite', async (_evt, { appId, exe }) => {
