@@ -1,4 +1,4 @@
-/* global launcherApi */
+/* global launcherApi, createGameSearch, indexGameName */
 
 const starSvg = `<svg width="16" height="16" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>`;
 
@@ -154,9 +154,9 @@ function renderMainList(filter = '') {
     return a.isFavorite ? -1 : 1;
   });
 
-  const term = filter.toLowerCase();
+  const { matchesName } = createGameSearch(filter);
   for (const game of sortedGames) {
-    if (!game.name.toLowerCase().includes(term)) continue;
+    if (!matchesName(indexGameName(game.name))) continue;
 
     const div = document.createElement('div');
     const running = isGameRunning(game);

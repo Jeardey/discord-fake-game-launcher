@@ -8,6 +8,7 @@ const { spawn } = require('child_process');
 const { once } = require('node:events');
 const { makeGameKey } = require('./launcher-state');
 const { publishDiscordActivity } = require('./discord-rpc');
+const { createGameSearch, indexGameName } = require('./game-search');
 
 const DISCORD_DETECTABLE_URL = 'https://discord.com/api/applications/detectable';
 const DEFAULT_DISCORD_RPC_CLIENT_ID = '1367261590096974017';
@@ -87,17 +88,18 @@ function toDatabaseGames(detectableApps) {
   for (const appEntry of detectableApps || []) {
     if (!appEntry?.name) continue;
     const id = String(appEntry.id || '');
+    const name = String(appEntry.name);
     const artworkHash = [appEntry.icon_hash, appEntry.cover_image_hash].find(hash =>
       typeof hash === 'string' && /^(?:a_)?[a-f\d]{32}$/i.test(hash)
     );
     result.push({
       id,
-      name: String(appEntry.name),
+      name,
       executables: getWindowsExecutables(appEntry),
       artworkUrl: artworkHash && /^\d{17,20}$/.test(id)
         ? `https://cdn.discordapp.com/app-icons/${id}/${artworkHash}.png?size=256`
         : undefined,
-      _nameLower: String(appEntry.name).toLowerCase()
+      _searchName: indexGameName(name)
     });
   }
 
@@ -128,7 +130,7 @@ async function ensureDatabaseCache(gameListPath) {
 }
 
 function pageDatabaseGames({ filter, offset, limit }) {
-  const term = String(filter || '').trim().toLowerCase();
+  const { term, matchesName } = createGameSearch(filter);
   const start = Number.isFinite(offset) ? Math.max(0, offset) : 0;
   const pageSize = Number.isFinite(limit) ? Math.min(500, Math.max(1, limit)) : 200;
 
@@ -140,7 +142,7 @@ function pageDatabaseGames({ filter, offset, limit }) {
 
   for (let i = 0; i < games.length; i++) {
     const g = games[i];
-    if (term && !g._nameLower.includes(term) &&
+    if (!matchesName(g._searchName) &&
       !g.executables.some(exe => exe.name.toLowerCase().includes(term))) continue;
 
     if (matchIndex >= start && items.length < pageSize) {
