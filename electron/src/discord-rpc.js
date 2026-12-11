@@ -10,6 +10,7 @@ const PING = 3;
 const PONG = 4;
 const HEADER_SIZE = 8;
 const MAX_PAYLOAD_SIZE = 1024 * 1024;
+const RESPONSE_TIMEOUT_MS = 10000;
 const PIPE_PREFIX = '\\\\?\\pipe\\discord-ipc-';
 
 function writeFrame(socket, opcode, payload) {
@@ -42,7 +43,10 @@ async function publishDiscordActivity({ clientId, pid, name, artworkUrl, signal 
     let buffer = Buffer.alloc(0);
     let ready = false;
     const abort = () => socket.destroy();
-    const timeout = setTimeout(() => socket.destroy(new Error('Discord RPC timed out.')), 2000);
+    const timeout = setTimeout(() => {
+      const stage = ready ? 'activity acknowledgement' : 'handshake';
+      socket.destroy(new Error(`Discord RPC timed out waiting for the ${stage}.`));
+    }, RESPONSE_TIMEOUT_MS);
 
     socket.on('error', reject);
     socket.once('close', () => {
@@ -79,6 +83,7 @@ async function publishDiscordActivity({ clientId, pid, name, artworkUrl, signal 
           }
           if (!ready && message.cmd === 'DISPATCH' && message.evt === 'READY') {
             ready = true;
+            timeout.refresh();
             writeFrame(socket, FRAME, {
               cmd: 'SET_ACTIVITY',
               args: {

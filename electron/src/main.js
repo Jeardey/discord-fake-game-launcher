@@ -635,7 +635,9 @@ async function startGameProcess(game, gameKey) {
 
     proc.once('exit', () => {
       activityLifetime.abort();
-      if (runningProcesses.get(gameKey) === proc) runningProcesses.delete(gameKey);
+      if (runningProcesses.get(gameKey) !== proc) return;
+      runningProcesses.delete(gameKey);
+      pendingLaunches.delete(gameKey);
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('launcher/gameExited', { gameKey });
       }
@@ -691,18 +693,21 @@ ipcMain.handle('launcher/launchGame', async (_evt, game) => {
   try {
     return await launch;
   } finally {
-    pendingLaunches.delete(gameKey);
+    if (pendingLaunches.get(gameKey) === launch) pendingLaunches.delete(gameKey);
   }
 });
+
+async function stopGameProcess(proc) {
+  if (proc.exitCode !== null || proc.signalCode !== null) return;
+  if (!proc.killed && !proc.kill()) throw new Error('Windows could not stop the game process.');
+  await once(proc, 'exit');
+}
 
 ipcMain.handle('launcher/stopGame', async (_evt, game) => {
   const requestedKey = game ? makeGameKey(game) : null;
 
   if (!requestedKey) {
-    for (const [gameKey, proc] of [...runningProcesses.entries()]) {
-      try { proc.kill(); } catch {}
-      runningProcesses.delete(gameKey);
-    }
+    await Promise.all([...runningProcesses.values()].map(stopGameProcess));
     return { ok: true, stoppedAll: true };
   }
 
@@ -711,13 +716,7 @@ ipcMain.handle('launcher/stopGame', async (_evt, game) => {
     return { ok: true, stopped: false, gameKey: requestedKey };
   }
 
-  try {
-    proc.kill();
-  } catch {
-    // ignore
-  }
-
-  runningProcesses.delete(requestedKey);
+  await stopGameProcess(proc);
   return { ok: true, stopped: true, gameKey: requestedKey };
 });
 

@@ -614,7 +614,12 @@ launchBtn.addEventListener('click', async () => {
   const game = selectedGame;
   if (!game) return;
   if (isGameRunning(game)) {
-    await launcherApi.stopGame(game);
+    try {
+      await launcherApi.stopGame(game);
+    } catch (error) {
+      log(`Failed to stop ${game.name}: ${error.message}`, 'log-danger');
+      return;
+    }
     runningGames.delete(makeGameKey(game));
     renderMainList(searchInput.value);
     syncSelectedGameLaunchState();
