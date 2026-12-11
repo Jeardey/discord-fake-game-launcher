@@ -15,12 +15,14 @@ contextBridge.exposeInMainWorld('launcherApi', {
   createShortcut: (appId, exe) => ipcRenderer.invoke('launcher/createShortcut', { appId, exe }),
 
   // Run
+  getRunningGames: () => ipcRenderer.invoke('launcher/getRunningGames'),
   selectGame: (game) => ipcRenderer.invoke('launcher/selectGame', game),
   launchGame: (game) => ipcRenderer.invoke('launcher/launchGame', game),
   stopGame: (game) => ipcRenderer.invoke('launcher/stopGame', game),
   openGameFolder: (game) => ipcRenderer.invoke('launcher/openGameFolder', game),
 
   // Events
+  onPresence: handler => ipcRenderer.on('launcher/presence', (_evt, payload) => handler(payload)),
   onGameExited: (handler) => {
     ipcRenderer.removeAllListeners('launcher/gameExited');
     ipcRenderer.on('launcher/gameExited', (_evt, payload) => handler(payload));

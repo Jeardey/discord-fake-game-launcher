@@ -318,6 +318,12 @@ async function ensureFakeExeForGame(game, paths) {
 }
 
 let mainWindow = null;
+
+function sendToWindow(channel, payload) {
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+    mainWindow.webContents.send(channel, payload);
+  }
+}
 let runningProcesses = new Map();
 const pendingLaunches = new Map();
 
@@ -361,7 +367,7 @@ async function maybeCheckForUpdates() {
       releaseNotes: coerceReleaseNotesToText(info?.releaseNotes)
     };
 
-    mainWindow?.webContents.send('update/available', payload);
+    sendToWindow('update/available', payload);
   });
 
   autoUpdater.on('update-not-available', () => {
@@ -369,11 +375,11 @@ async function maybeCheckForUpdates() {
   });
 
   autoUpdater.on('error', (err) => {
-    mainWindow?.webContents.send('update/error', { message: String(err?.message || err || 'Unknown error') });
+    sendToWindow('update/error', { message: String(err?.message || err || 'Unknown error') });
   });
 
   autoUpdater.on('download-progress', (progress) => {
-    mainWindow?.webContents.send('update/progress', {
+    sendToWindow('update/progress', {
       percent: Number(progress?.percent) || 0,
       transferred: Number(progress?.transferred) || 0,
       total: Number(progress?.total) || 0,
@@ -382,13 +388,13 @@ async function maybeCheckForUpdates() {
   });
 
   autoUpdater.on('update-downloaded', () => {
-    mainWindow?.webContents.send('update/downloaded');
+    sendToWindow('update/downloaded');
   });
 
   try {
     await autoUpdater.checkForUpdates();
   } catch (e) {
-    mainWindow?.webContents.send('update/error', { message: String(e?.message || e || 'Unknown error') });
+    sendToWindow('update/error', { message: String(e?.message || e || 'Unknown error') });
   }
 }
 
@@ -601,6 +607,8 @@ ipcMain.handle('launcher/createShortcut', async (_evt, { appId, exe }) => {
   }
 });
 
+ipcMain.handle('launcher/getRunningGames', () => [...runningProcesses.keys()]);
+
 ipcMain.handle('launcher/selectGame', async (_evt, game) => {
   // No per-game icons/thumbnails in the public build.
   return true;
@@ -638,9 +646,7 @@ async function startGameProcess(game, gameKey) {
       if (runningProcesses.get(gameKey) !== proc) return;
       runningProcesses.delete(gameKey);
       pendingLaunches.delete(gameKey);
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('launcher/gameExited', { gameKey });
-      }
+      sendToWindow('launcher/gameExited', { gameKey });
     });
     try {
       await once(proc, 'spawn');
@@ -651,30 +657,27 @@ async function startGameProcess(game, gameKey) {
     proc.on('error', error => console.error(error.message));
 
     const catalogGame = databaseCache.games.find(item => item.id === String(game.appId || ''));
-    let presence;
     if (catalogGame?.executables.length === 0) {
       const clientId = catalogGame.id;
       if (/^\d{17,20}$/.test(clientId)) {
-        try {
-          await publishDiscordActivity({
-            clientId,
-            pid: proc.pid,
-            name: displayName,
-            artworkUrl: catalogGame.artworkUrl,
-            signal: activityLifetime.signal
-          });
-          presence = 'Discord accepted the Rich Presence update.';
-        } catch (error) {
-          presence = activityLifetime.signal.aborted
-            ? 'The process exited before Rich Presence could be set.'
-            : error.message;
-        }
+        const report = message => {
+          if (!activityLifetime.signal.aborted) {
+            sendToWindow('launcher/presence', { name: displayName, message });
+          }
+        };
+        publishDiscordActivity({
+          clientId,
+          pid: proc.pid,
+          name: displayName,
+          artworkUrl: catalogGame.artworkUrl,
+          signal: activityLifetime.signal
+        }).then(() => report('Discord accepted the Rich Presence update.'), error => report(error.message));
       } else {
-        presence = 'The selected game has an invalid Discord application ID.';
+        sendToWindow('launcher/presence', { name: displayName, message: 'Invalid Discord application ID.' });
       }
     }
 
-    return { ok: true, exePath, gameKey, presence, running: runningProcesses.get(gameKey) === proc && !proc.killed };
+    return { ok: true, exePath, gameKey, running: runningProcesses.get(gameKey) === proc && !proc.killed };
   } catch (error) {
     return { ok: false, exePath, error: error.message };
   }

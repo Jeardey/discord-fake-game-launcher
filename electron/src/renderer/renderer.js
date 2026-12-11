@@ -5,6 +5,7 @@ const starSvg = `<svg width="16" height="16" fill="currentColor" viewBox="0 0 24
 let myGames = [];
 let selectedGame = null;
 let runningGames = new Set();
+const pendingActions = new Map();
 
 let modalState = {
   filter: '',
@@ -89,6 +90,12 @@ function resetHeroState() {
 }
 
 function syncSelectedGameLaunchState() {
+  const pending = pendingActions.get(makeGameKey(selectedGame));
+  launchBtn.disabled = Boolean(pending);
+  if (pending) {
+    document.getElementById('launchBtnText').innerText = pending;
+    return;
+  }
   if (!selectedGame) {
     resetHeroState();
     return;
@@ -286,8 +293,6 @@ async function selectGame(game) {
   document.getElementById('heroExe').innerText = game.exe;
 
   updateDetailsPanel();
-
-  await launcherApi.selectGame(game);
 
   syncSelectedGameLaunchState();
   renderMainList(searchInput.value);
@@ -587,13 +592,10 @@ function showGameLocation(game, exePath) {
 
 async function startGame(game) {
   let result;
-  launchBtn.disabled = true;
   try {
     result = await launcherApi.launchGame(game);
   } catch (error) {
     result = { ok: false, error: error.message };
-  } finally {
-    launchBtn.disabled = false;
   }
 
   const gameKey = makeGameKey(game);
@@ -604,7 +606,6 @@ async function startGame(game) {
 
   if (result.ok) {
     if (result.running && !result.alreadyRunning) log(`Process started: ${game.exe}`, 'log-success');
-    if (result.presence) log(result.presence);
   } else {
     log(`Failed to launch: ${result.error}`, 'log-danger');
   }
@@ -613,19 +614,24 @@ async function startGame(game) {
 launchBtn.addEventListener('click', async () => {
   const game = selectedGame;
   if (!game) return;
-  if (isGameRunning(game)) {
-    try {
+  const key = makeGameKey(game);
+  if (pendingActions.has(key)) return;
+  const stopping = isGameRunning(game);
+  pendingActions.set(key, stopping ? 'Stopping…' : 'Starting…');
+  syncSelectedGameLaunchState();
+  try {
+    if (stopping) {
       await launcherApi.stopGame(game);
-    } catch (error) {
-      log(`Failed to stop ${game.name}: ${error.message}`, 'log-danger');
-      return;
+      runningGames.delete(key);
+      renderMainList(searchInput.value);
+    } else {
+      await startGame(game);
     }
-    runningGames.delete(makeGameKey(game));
-    renderMainList(searchInput.value);
+  } catch (error) {
+    log(error.message, 'log-danger');
+  } finally {
+    pendingActions.delete(key);
     syncSelectedGameLaunchState();
-    log('Process terminated.', 'log-danger');
-  } else {
-    await startGame(game);
   }
 });
 
@@ -753,6 +759,7 @@ const closeBtn = document.getElementById('closeBtn');
 minBtn.addEventListener('click', () => launcherApi.minimize());
 closeBtn.addEventListener('click', () => launcherApi.close());
 
+launcherApi.onPresence(({ name, message }) => log(`${name}: ${message}`));
 launcherApi.onGameExited((payload = {}) => {
   const exitedKey = payload && payload.gameKey ? String(payload.gameKey) : '';
   if (!exitedKey) return;
@@ -767,7 +774,8 @@ launcherApi.onGameExited((payload = {}) => {
 });
 
 (async function init() {
-  await ensureDatabaseSynced();
+  runningGames = new Set(await launcherApi.getRunningGames());
+  void ensureDatabaseSynced();
   await refreshMyGames();
   renderMainList('');
 
