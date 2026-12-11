@@ -11,7 +11,6 @@ const { publishDiscordActivity } = require('./discord-rpc');
 const { createGameSearch, indexGameName } = require('./game-search');
 
 const DISCORD_DETECTABLE_URL = 'https://discord.com/api/applications/detectable';
-const DEFAULT_DISCORD_RPC_CLIENT_ID = '1367261590096974017';
 
 // In-memory cache to avoid re-reading/parsing large gamelist.json on every search.
 let databaseCache = {
@@ -652,7 +651,7 @@ async function startGameProcess(game, gameKey) {
     const catalogGame = databaseCache.games.find(item => item.id === String(game.appId || ''));
     let presence;
     if (catalogGame?.executables.length === 0) {
-      const clientId = process.env.DISCORD_RPC_CLIENT_ID?.trim() || DEFAULT_DISCORD_RPC_CLIENT_ID;
+      const clientId = catalogGame.id;
       if (/^\d{17,20}$/.test(clientId)) {
         try {
           await publishDiscordActivity({
@@ -669,7 +668,7 @@ async function startGameProcess(game, gameKey) {
             : error.message;
         }
       } else {
-        presence = 'DISCORD_RPC_CLIENT_ID must be a Discord application ID.';
+        presence = 'The selected game has an invalid Discord application ID.';
       }
     }
 
